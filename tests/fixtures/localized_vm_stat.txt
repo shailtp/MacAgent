@@ -1,0 +1,3 @@
+Statistiques de mémoire virtuelle Mach : (taille de page de 16384 octets)
+Pages libres : 100.
+Pages actives : 220.

@@ -1,0 +1,5 @@
+Mach Virtual Memory Statistics: (page size of 4096 bytes)
+Pages free:                               100.
+Pages active:                             400.
+Pages inactive:                            89.
+Pages wired down:                         300.

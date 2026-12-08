@@ -1,0 +1,11 @@
+Network information
+
+IPv4 network interface information
+   en0 : flags      : 0x5 (IPv4,DNS)
+         address    : 192.0.2.1
+         reach      : 0x00000002 (Reachable)
+
+IPv6 network interface information
+   No IPv6 states found
+
+Network interfaces: en0 utun1
