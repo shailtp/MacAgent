@@ -5,14 +5,14 @@ import httpx
 import pytest
 
 from macagent.config import ProviderName
-from macagent.providers.base import Chunk, Message, ProviderError
+from macagent.providers.base import Chunk, Message, Provider, ProviderError
 from macagent.providers.http import HTTPProvider
 
 MESSAGES = (Message("system", "policy"), Message("user", "minimized"))
 ACTION = '{"tool":"finish","arguments":{}}'
 
 
-def collect(provider: HTTPProvider) -> list[Chunk]:
+def collect(provider: Provider) -> list[Chunk]:
     async def read() -> list[Chunk]:
         return [chunk async for chunk in provider.stream(MESSAGES, 100)]
 

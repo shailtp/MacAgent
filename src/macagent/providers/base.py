@@ -40,7 +40,8 @@ class ProviderError(Exception):
 
 
 class Provider(Protocol):
-    is_cloud: bool
+    @property
+    def is_cloud(self) -> bool: ...
 
     def stream(
         self, messages: tuple[Message, ...], max_tokens: int
