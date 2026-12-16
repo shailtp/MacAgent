@@ -62,3 +62,35 @@ def test_cli_launches_from_unrelated_directory(tmp_path: Path, module: bool) -> 
     assert result.returncode == 0, result.stderr
     assert "doctor" in result.stdout
     assert "diagnose" in result.stdout
+
+
+def test_agent_dry_run_json(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from macagent.config import Configuration
+    from macagent.providers.base import Proposal
+    from macagent.providers.fake import FakeProvider
+
+    fake = FakeProvider(
+        [Proposal(tool="disk", arguments={}), Proposal(tool="finish", arguments={})]
+    )
+    monkeypatch.setattr(diagnostics, "host_os", lambda: "Darwin")
+    monkeypatch.setattr(cli, "load_config", Configuration)
+    monkeypatch.setattr(cli, "HTTPProvider", lambda *_: fake)
+    monkeypatch.setattr(cli, "ToolRegistry", lambda: ToolRegistry(_denied))
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli.app, ["ask", "disk", "--dry-run", "--json", "--local-only"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["planned"] == ["disk"] and report["evidence"] == []
+
+
+def test_module_cli_shorthand(tmp_path: Path) -> None:
+    result = subprocess.run(  # noqa: S603 -- launch the installed CLI in the test environment
+        [sys.executable, "-m", "macagent", "A diagnostic question", "--help"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        timeout=10,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Answer a diagnostic question" in result.stdout

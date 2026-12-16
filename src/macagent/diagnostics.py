@@ -93,7 +93,7 @@ def doctor(
             "ollama": (
                 "installed in a standard path" if has_ollama else "not detected in standard paths"
             ),
-            "cloud": "provider adapters are deferred to Milestone 2",
+            "cloud": "OpenAI and Anthropic require per-run opt-in and an environment key",
         },
         limitations=(
             "Provider availability is based on local files. No service is contacted.",

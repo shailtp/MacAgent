@@ -94,7 +94,9 @@ class ToolRegistry:
     def specs(self) -> tuple[ToolSpec, ...]:
         return tuple(tool.spec for tool in self._tools.values())
 
-    def execute(self, call: ToolCall, context: RunContext) -> ToolResult:
+    def execute(
+        self, call: ToolCall, context: RunContext, *, timeout_seconds: float | None = None
+    ) -> ToolResult:
         """Reject unknown tools, arguments, and risk before calling an executor."""
         tool = self._tools.get(call.name)
         if tool is None:
@@ -111,8 +113,15 @@ class ToolRegistry:
             return _failure(
                 name, ErrorCode.INVALID_ARGUMENTS, "This diagnostic accepts no arguments."
             )
+        spec = tool.spec
+        if timeout_seconds is not None:
+            if timeout_seconds <= 0:
+                return _failure(name, ErrorCode.TIMEOUT, "The diagnostic time budget expired.")
+            spec = spec.model_copy(
+                update={"timeout_seconds": min(spec.timeout_seconds, timeout_seconds)}
+            )
         try:
-            result = tool.reader(self._runner, tool.spec, context)
+            result = tool.reader(self._runner, spec, context)
         except ToolError as error:
             return _failure(name, error.code, str(error))
         except PermissionError:

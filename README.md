@@ -37,3 +37,30 @@ uv run pytest
 ```
 
 See [PROGRESS.md](PROGRESS.md) for the Milestone 1 acceptance checklist.
+
+## Ask and plan
+
+Milestone 2 adds a model that selects relevant read-only checks. MacAgent renders the answer from measured evidence and names the native source for each observation.
+
+```sh
+uv run macagent ask "Why is my Mac slow?" --local-only
+uv run macagent "How much disk space is available?"
+uv run macagent plan "Check memory and battery" --json
+```
+
+`plan` and `ask --dry-run` preview the diagnostic checks without executing them. Ctrl-C cancels an active run. Terminal progress goes to stderr. `--json` emits one report with status, evidence, unavailable checks, and provider-reported token usage. Agent exit statuses are `0` for a completed result or clarification, `1` for a partial or failed result, and `130` for cancellation.
+
+### Provider configuration
+
+Optional preferences go in `~/.config/macagent/config.toml`. The application reads this file when running `ask` or `plan`. It does not create or update the file.
+
+```toml
+provider = "ollama"
+model = "qwen2.5:7b"
+```
+
+For Ollama, use a running local server at `127.0.0.1:11434`, with a supported model already installed. Set `OLLAMA_NO_CLOUD=1` in the environment that starts Ollama or set `disable_ollama_cloud` in Ollama's server configuration. MacAgent requires `/api/status` to report that cloud features are disabled before sending an inference request. See the [Ollama configuration instructions](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
+
+To use OpenAI or Anthropic, set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the environment and pass `--provider openai --allow-cloud` or `--provider anthropic --allow-cloud` on the individual command. `--local-only` blocks cloud adapters even when cloud permission is present. Model identifiers can be overridden with `--model`.
+
+For every provider, MacAgent maps the question to supported diagnostic topics locally. Requests contain those topics, check statuses, the macOS version, and a coarse working-directory category. Raw questions, paths, file contents, native output, and numeric observations stay on the Mac. Provider credentials go only in authorization headers to the chosen provider. Providers choose among the tools in scope. An unsupported topic returns a clarification. Commands still run with the permissions of the current account, so some evidence may be unavailable.

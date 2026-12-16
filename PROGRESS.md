@@ -2,7 +2,7 @@
 
 ## Milestone 1 · Foundation and read-only diagnostics
 
-**Status** · Implemented, acceptance verification pending. Milestones 2–6 have not started.
+**Status** · Implemented, acceptance verification pending. Milestone 2 work was authorized while the verification gaps below remained open.
 
 ### Completed implementation
 
@@ -45,4 +45,34 @@
 
 - [ ] Provision uv and the declared dependencies, resolve the lockfile, and run all three required checks in a dependency-complete environment.
 - [ ] Verify the installed CLI from an unrelated working directory. Run `doctor` and `diagnose` in a regular macOS terminal to verify the live process, physical-memory, and network-state successes. Native Intel and older macOS compatibility remain unverified.
-- [ ] Obtain milestone review after acceptance verification. Keep Milestone 2 pending.
+- [ ] Close the outstanding Milestone 1 verification gaps.
+
+## Milestone 2 · Agent loop and model adapters
+
+**Status** · Implementation and offline acceptance tests complete. Full CLI, uv, and live model verification are pending. Milestone 3 awaits review.
+
+### Completed implementation and decisions
+
+- [x] Added `ask`, question shorthand, `plan`, `ask --dry-run`, terminal progress, cancellation, and JSON reports.
+- [x] Added the provider protocol and scripted fake adapter. Added streamed Ollama inference and optional OpenAI and Anthropic structured-output adapters.
+- [x] Added read-only TOML preferences and environment-only API credentials. External providers require opt-in for each invocation. Ollama must confirm server-side cloud disablement.
+- [x] Reused the read-only native registry. A local topic allowlist constrains model proposals. Plan mode records proposals without invoking the registry executor.
+- [x] Added limits for requests, steps, consecutive failures, provider/command output, tool runtime, and overall wall time. A transient provider failure can be retried once per run. Each diagnostic runs at most once.
+- [x] Providers receive fixed-vocabulary topics and statuses, a coarse cwd category, and the macOS version. MacAgent renders the answer locally from validated metric fields with source citations. Ollama streams proposals; cloud adapters return a single structured proposal per request.
+
+### Acceptance verification
+
+| Criterion | Result |
+| --- | --- |
+| Fake diagnostics, malformed and unknown calls, repetition, cancellation, outage | Passed in the offline suite. |
+| Local-only makes zero cloud calls, and sensitive fixtures stay out of payloads and logs | Passed with a cloud spy and fake secret fixtures. Mock HTTP tests checked fixed destinations, response redaction, and the Ollama cloud gate. |
+| Tool-output injection cannot authorize calls or mutations | Passed. Injected output stayed out of provider requests and reports. An out-of-scope proposal did not run. |
+| Natural-language diagnosis cites observed native metrics | Passed. The expected fixture value and source appeared in the answer. |
+| Full CLI and live provider verification | Pending. The workspace has no uv or Typer, PyPI cannot resolve, and Ollama was not listening on loopback. No cloud credentials were used. |
+
+### Verification record
+
+- `PYTHONPATH=src /opt/anaconda3/bin/python -m pytest tests/unit -q` passed with 40 tests, including the 22 Milestone 1 tests.
+- Local mypy passed for configuration, providers, agent, diagnostics, native execution, and unit tests. Local Flake8, Black, and isort checks passed. Ruff and full CLI verification remain open.
+- Built and installed the wheel offline. Its agent ran from an unrelated working directory with the fake model and a real macOS disk probe. The loopback Ollama attempt returned a provider-unavailable report.
+- Pending. Run `uv run pytest`, `uv run ruff check .`, and `uv run mypy` in a dependency-complete environment. Smoke-test the installed CLI against a cloud-disabled local Ollama instance with a supported model. Optional live cloud calls require credentials and explicit opt-in.

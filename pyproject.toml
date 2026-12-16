@@ -7,10 +7,10 @@ name = "macagent"
 version = "0.1.0.dev0"
 description = "Local, read-only macOS diagnostics"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2.10,<3", "rich>=13.9,<16", "typer>=0.16,<1"]
+dependencies = ["httpx>=0.27,<1", "pydantic>=2.10,<3", "rich>=13.9,<16", "typer>=0.16,<1"]
 
 [project.scripts]
-macagent = "macagent.cli:app"
+macagent = "macagent.cli:main"
 
 [dependency-groups]
 dev = ["mypy>=1.15,<3", "pytest>=8.3,<10", "ruff>=0.11,<1"]
