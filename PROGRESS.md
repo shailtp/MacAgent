@@ -75,4 +75,5 @@
 - `PYTHONPATH=src /opt/anaconda3/bin/python -m pytest tests/unit -q` passed with 40 tests, including the 22 Milestone 1 tests.
 - Local mypy passed for configuration, providers, agent, diagnostics, native execution, and unit tests. Local Flake8, Black, and isort checks passed. Ruff and full CLI verification remain open.
 - Built and installed the wheel offline. Its agent ran from an unrelated working directory with the fake model and a real macOS disk probe. The loopback Ollama attempt returned a provider-unavailable report.
+- GitHub Actions installed the dependencies and stopped at Ruff S105 on the fake redaction fixture. Renamed the fixture constant and retained the same value and assertions. The next CI run still needs to verify Ruff, mypy, and pytest.
 - Pending. Run `uv run pytest`, `uv run ruff check .`, and `uv run mypy` in a dependency-complete environment. Smoke-test the installed CLI against a cloud-disabled local Ollama instance with a supported model. Optional live cloud calls require credentials and explicit opt-in.
