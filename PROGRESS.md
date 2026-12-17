@@ -75,5 +75,36 @@
 - `PYTHONPATH=src /opt/anaconda3/bin/python -m pytest tests/unit -q` passed with 40 tests, including the 22 Milestone 1 tests.
 - Local mypy passed for configuration, providers, agent, diagnostics, native execution, and unit tests. Local Flake8, Black, and isort checks passed. Ruff and full CLI verification remain open.
 - Built and installed the wheel offline. Its agent ran from an unrelated working directory with the fake model and a real macOS disk probe. The loopback Ollama attempt returned a provider-unavailable report.
-- GitHub Actions installed the dependencies and stopped at Ruff S105 on the fake redaction fixture. Renamed the fixture constant and retained the same value and assertions. Ruff passed on the next CI run. Mypy flagged a writable protocol attribute implemented as a read-only property. Corrected the protocol and added an offline type-checking call site for the concrete HTTP adapter. Full CI still needs to rerun mypy and pytest.
+- GitHub Actions installed the dependencies and stopped at Ruff S105 on the fake redaction fixture. Renamed the fixture constant and retained the same value and assertions. Ruff passed on the next CI run. Mypy flagged a writable protocol attribute implemented as a read-only property. Corrected the protocol and added an offline type-checking call site for the concrete HTTP adapter. The user confirmed CI passed after pushing that fix.
 - Pending. Run `uv run pytest`, `uv run ruff check .`, and `uv run mypy` in a dependency-complete environment. Smoke-test the installed CLI against a cloud-disabled local Ollama instance with a supported model. Optional live cloud calls require credentials and explicit opt-in.
+
+## Milestone 3 · Security, controlled mutations, and undo
+
+**Status** · Implemented. Offline acceptance tests and native file/process smoke checks passed. Full CLI CI and live Trash verification are pending review.
+
+### Completed implementation
+
+- [x] Added typed action and risk checks, interactive one-time approval bound to the exact preview, and dry-run previews. Model and MCP routes cannot approve or dispatch mutations.
+- [x] Added scoped folder creation, atomic no-overwrite moves, Foundation-backed Trash, and SIGTERM for verified user-owned processes. Exact PID identity is rechecked before signaling.
+- [x] Added private SQLite journaling with durable intent, redacted history, verification, interrupted-run reconciliation, and approved conflict-safe undo for eligible file operations.
+
+### Verification record
+
+| Acceptance criterion | Result |
+| --- | --- |
+| Shell metacharacters, traversal, symlink and hard-link escapes, approval expiry/replay, changed targets, PID reuse, prompt injection, and unauthorized MCP | Passed in offline tests. |
+| Read-only preview, noninteractive denial, and approval before executor access | Passed at the service boundary. Added a CLI integration test that awaits Typer. |
+| Undo restores verified fixtures and refuses conflicts | Passed. Tests exercised real macOS atomic rename with a concurrent destination and mocked the Foundation Trash operation. |
+| Crash/restart leaves an audit record, and failed verification reports uncertainty | Passed. Tests simulated interruption after a real rename and confirmed that restart records uncertainty and never replays the effect. |
+| Mutation tests use temporary fixtures | Passed. Native SIGTERM smoke used a compiled disposable process inside a temporary scope and observed exit status `-15`. Foundation's two output parameters were confirmed locally. |
+
+- `PYTHONPATH=src /opt/anaconda3/bin/python -m pytest tests/unit -q` · 57 passed, including 17 Milestone 3 cases.
+- Offline strict mypy passed for 29 source and unit-test files. Flake8, Black, and isort passed. The declared uv commands could not start locally because uv is absent and PyPI DNS is blocked. Full mypy reported missing Typer imports. The full CLI tests and Ruff remain pending CI.
+- Built the wheel offline and checked that it packages the mutation modules and declares the optional Trash dependency.
+- Native Trash move and restore have mock coverage. A live test would use the account's actual Trash outside the workspace, so its behavior and permissions remain unverified here.
+
+### Decisions and residual limits
+
+- Mutations are initiated through explicit CLI commands, scoped below the account home from the OS user database. A plan grants permission to one action for 60 seconds. A separate approval is necessary for undo.
+- The audit view omits exact operands. The private SQLite recovery data retains only the paths and identity metadata needed for verified undo. The current user's ability to edit that local store is outside the journal trust boundary.
+- Descriptor-relative filesystem operations, exclusive rename, and process birth-time revalidation reduce races. Same-account filename replacement, Foundation path resolution, and the final PID-to-signal interval remain residual races. Unsupported conditions fail closed. No long-term history retention controls were added in this milestone.

@@ -6,6 +6,10 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 class RiskLevel(StrEnum):
     READ_ONLY = "read_only"
+    SENSITIVE_READ = "sensitive_read"
+    REVERSIBLE = "reversible"
+    HIGH_RISK = "high_risk"
+    IRREVERSIBLE = "irreversible"
 
 
 class ErrorCode(StrEnum):

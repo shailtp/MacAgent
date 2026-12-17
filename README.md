@@ -64,3 +64,26 @@ For Ollama, use a running local server at `127.0.0.1:11434`, with a supported mo
 To use OpenAI or Anthropic, set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the environment and pass `--provider openai --allow-cloud` or `--provider anthropic --allow-cloud` on the individual command. `--local-only` blocks cloud adapters even when cloud permission is present. Model identifiers can be overridden with `--model`.
 
 For every provider, MacAgent maps the question to supported diagnostic topics locally. Requests contain those topics, check statuses, the macOS version, and a coarse working-directory category. Raw questions, paths, file contents, native output, and numeric observations stay on the Mac. Provider credentials go only in authorization headers to the chosen provider. Providers choose among the tools in scope. An unsupported topic returns a clarification. Commands still run with the permissions of the current account, so some evidence may be unavailable.
+
+## Approved changes and undo
+
+Milestone 3 adds explicit `mutate`, `history`, and `undo` commands. Pick an **existing, private scope directory** beneath your macOS account home. Relative operands resolve inside the scope. `--dry-run` shows the proposed change without creating a journal or applying the operation.
+
+```sh
+uv run macagent mutate mkdir review --root "$HOME/Documents" --dry-run
+uv run macagent mutate mkdir review --root "$HOME/Documents"
+uv run macagent history --json
+uv run macagent undo RUN_ID --dry-run
+uv run macagent undo RUN_ID
+```
+
+Every change and undo requires a fresh, one-time approval in an interactive terminal. The preview shows the exact operation and target. Type the displayed `approve CODE` phrase within 60 seconds. A changed target requires a fresh preview.
+
+- `mutate mkdir FOLDER --root ROOT` creates one folder. Undo requires the original folder to remain empty and unchanged.
+- `mutate move FILE NEW_PATH --root ROOT` moves or renames a regular file. The destination's parent must already exist. The operation refuses an existing destination, including one created concurrently.
+- `mutate trash FILE --root ROOT` moves a regular file through Foundation. Use `uv sync --extra trash` to enable it. The account must have an accessible, private, local `~/.Trash` directory. Undo can restore the verified Trash item if the original location is still free.
+- `mutate terminate PID --root ROOT` sends `SIGTERM` only to a verified user-owned process whose executable is an eligible file inside the scope. System processes, privileged processes, and processes in the current terminal's group are denied. A process exit can be verified, but cannot be undone.
+
+`history` lists the most recent 100 redacted records. SQLite stores approvals, execution results, and private inverse metadata in `~/.macagent/journal.sqlite3`. Verified moves record their inverse paths for undo. Those paths are private local metadata and are omitted from `history`. Failed or interrupted verification is shown as `uncertain`. Review actual state before retrying an uncertain operation.
+
+The scope rejects symlinks, hard-linked source files, protected or hidden locations, non-user-owned targets, and mounted volumes. MacAgent rechecks identities before acting and opens file parents by directory descriptor. A same-account process can still race a file-name operation. Foundation's Trash call resolves an absolute path, and macOS `kill` uses a numeric PID. The tool revalidates immediately beforehand, but these interfaces leave a residual race. Mutations are macOS-only, and Trash availability also depends on local permissions.

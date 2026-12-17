@@ -1,5 +1,8 @@
 import asyncio
+import json
+import os
 import platform
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -14,7 +17,10 @@ from macagent.agent.context import Mode
 from macagent.agent.loop import AgentReport, run_agent
 from macagent.config import DEFAULT_MODELS, ConfigError, Configuration, credential, load_config
 from macagent.diagnostics import Diagnosis, DoctorReport
+from macagent.execution.mutations import Mutations, Outcome, Plan
 from macagent.providers.http import HTTPProvider
+from macagent.security.paths import PolicyError, account_home
+from macagent.storage.journal import Journal
 from macagent.tools.contracts import RunContext, ToolIssue, ToolResult
 from macagent.tools.registry import ToolRegistry
 
@@ -192,12 +198,105 @@ app.command()(ask)
 app.command()(plan)
 
 
+DryRunOption = Annotated[bool, typer.Option("--dry-run", help="Preview without executing.")]
+
+
+def _show_mutation(data: dict[str, object], as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=True))
+    else:
+        console = Console()
+        for key, value in data.items():
+            if value is not None:
+                console.print(Text(f"{key}: {json.dumps(value, ensure_ascii=True)}"))
+
+
+def _review(mutations: Mutations, plan: Plan, dry_run: bool, as_json: bool) -> None:
+    preview: dict[str, object] = dict(plan.preview())
+    if dry_run:
+        _show_mutation(preview, as_json)
+        return
+    interactive = sys.stdin.isatty() and sys.stderr.isatty()
+    challenge = mutations.offer(plan, interactive=interactive)
+    console = Console(stderr=True)
+    console.print(Text(json.dumps(preview, ensure_ascii=True, indent=2)))
+    if plan.process is not None:
+        console.print(Text("Sends SIGTERM to this process. Termination cannot be undone."))
+    console.print(Text(f"Type approve {challenge.code} within 60 seconds to continue."))
+    response = sys.stdin.readline(128).rstrip("\r\n")
+    result: Outcome = mutations.execute(plan, response, interactive=interactive)
+    _show_mutation(
+        {"run_id": result.run_id, "status": result.status, "detail": result.detail}, as_json
+    )
+    if result.status != "verified":
+        raise typer.Exit(1)
+
+
+def _mutation_error(error: Exception, as_json: bool) -> None:
+    message = str(error) if isinstance(error, PolicyError) else "Local operation or journal failed."
+    _show_mutation({"status": "error", "detail": message}, as_json)
+    raise typer.Exit(1)
+
+
+def mutate(
+    operation: str,
+    target: str,
+    root: Annotated[str, typer.Option(help="Explicit directory scope.")],
+    destination: Annotated[str | None, typer.Argument(help="New path for a move.")] = None,
+    dry_run: DryRunOption = False,
+    as_json: JsonOption = False,
+) -> None:
+    """Preview or approve mkdir, move, trash, or terminate."""
+    try:
+        if not dry_run and not (sys.stdin.isatty() and sys.stderr.isatty()):
+            raise PolicyError("Mutation approval requires an interactive terminal.")
+        mutations = Mutations(account_home(), diagnostics.host_os())
+        _review(
+            mutations, mutations.prepare(operation, root, target, destination), dry_run, as_json
+        )
+    except (PolicyError, OSError, sqlite3.Error) as error:
+        _mutation_error(error, as_json)
+
+
+def undo(run_id: str, dry_run: DryRunOption = False, as_json: JsonOption = False) -> None:
+    """Preview or approve a verified inverse operation from the journal."""
+    try:
+        if not dry_run and not (sys.stdin.isatty() and sys.stderr.isatty()):
+            raise PolicyError("Mutation approval requires an interactive terminal.")
+        mutations = Mutations(account_home(), diagnostics.host_os())
+        _review(mutations, mutations.prepare_undo(run_id), dry_run, as_json)
+    except (PolicyError, OSError, sqlite3.Error) as error:
+        _mutation_error(error, as_json)
+
+
+def history(as_json: JsonOption = False) -> None:
+    """Show recent redacted mutation audit records."""
+    try:
+        rows = Journal(account_home(), os.geteuid()).history()
+        if as_json:
+            typer.echo(json.dumps(rows, ensure_ascii=True))
+        elif rows:
+            for row in rows:
+                typer.echo(
+                    f"{row['run_id']}  {row['operation']}  {row['status']}  {row['detail'] or ''}"
+                )
+        else:
+            typer.echo("No mutation runs recorded.")
+    except (PolicyError, OSError, sqlite3.Error) as error:
+        _mutation_error(error, as_json)
+
+
+app.command()(mutate)
+app.command()(undo)
+app.command()(history)
+
+
 def main() -> None:
     args = sys.argv[1:]
     if (
         args
         and not args[0].startswith("-")
-        and args[0] not in {"ask", "plan", "doctor", "diagnose"}
+        and args[0] not in {"ask", "plan", "doctor", "diagnose", "mutate", "undo", "history"}
     ):
         args.insert(0, "ask")
     app(args=args)

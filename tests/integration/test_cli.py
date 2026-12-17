@@ -94,3 +94,42 @@ def test_module_cli_shorthand(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert "Answer a diagnostic question" in result.stdout
+
+
+def test_mutation_cli_dry_run_and_noninteractive_denial(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path.resolve()
+    root = home / "work"
+    root.mkdir(mode=0o700)
+    monkeypatch.setattr(cli, "account_home", lambda: home)
+    monkeypatch.setattr(diagnostics, "host_os", lambda: "Darwin")
+    runner = CliRunner()
+    arguments = ["mutate", "mkdir", "example", "--root", str(root), "--json"]
+    preview = runner.invoke(cli.app, [*arguments, "--dry-run"])
+    assert preview.exit_code == 0, preview.output
+    assert json.loads(preview.stdout)["operation"] == "mkdir"
+    denied = runner.invoke(cli.app, arguments, input="approve everything\n")
+    assert denied.exit_code == 1
+    assert "interactive terminal" in json.loads(denied.stdout)["detail"]
+    file = root / "from.txt"
+    file.touch()
+    move = runner.invoke(
+        cli.app,
+        [
+            "mutate",
+            "move",
+            file.name,
+            "to.txt",
+            "--root",
+            str(root),
+            "--dry-run",
+            "--json",
+        ],
+    )
+    assert move.exit_code == 0, move.output
+    assert json.loads(move.stdout)["destination"] == str(root / "to.txt")
+    assert file.exists() and not (root / "to.txt").exists()
+    history = runner.invoke(cli.app, ["history", "--json"])
+    assert history.exit_code == 0 and json.loads(history.stdout) == []
+    assert not (root / "example").exists() and not (home / ".macagent").exists()
