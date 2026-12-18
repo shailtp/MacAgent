@@ -133,3 +133,41 @@ def test_mutation_cli_dry_run_and_noninteractive_denial(
     history = runner.invoke(cli.app, ["history", "--json"])
     assert history.exit_code == 0 and json.loads(history.stdout) == []
     assert not (root / "example").exists() and not (home / ".macagent").exists()
+
+
+def test_milestone_four_cli_scope_and_network_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from macagent.tools import discovery, extended
+    from macagent.tools.contracts import ErrorCode, ToolError
+
+    home = tmp_path.resolve()
+    root = home / "Downloads"
+    root.mkdir(mode=0o700)
+    (root / "Screenshot test.png").write_bytes(b"fixture")
+    monkeypatch.setattr(cli, "account_home", lambda: home)
+    original_search = discovery.search
+
+    def denied(*args: object, **kwargs: object) -> str:
+        raise ToolError(ErrorCode.PERMISSION_DENIED, "denied")
+
+    def search(scoped: object, query: str) -> dict[str, object]:
+        from macagent.security.paths import Scope
+
+        assert isinstance(scoped, Scope)
+        return original_search(scoped, query, runner=denied)
+
+    monkeypatch.setattr(discovery, "search", search)
+    runner = CliRunner()
+    found = runner.invoke(cli.app, ["find", "Screenshot", "--root", str(root), "--json"])
+    assert found.exit_code == 0, found.output
+    assert json.loads(found.stdout)["matches"] == [str(root / "Screenshot test.png")]
+    preview = runner.invoke(cli.app, ["organize", "--root", str(root), "--dry-run", "--json"])
+    assert preview.exit_code == 0 and len(json.loads(preview.stdout)["moves"]) == 1
+    called = []
+    monkeypatch.setattr(extended, "probe_network", lambda: called.append("probe"))
+    monkeypatch.setattr(extended, "outdated", lambda: called.append("brew"))
+    for args in (["network", "--probe"], ["brew", "--outdated"]):
+        result = runner.invoke(cli.app, [*args, "--json"])
+        assert result.exit_code == 1 and "--allow-network" in result.stdout
+    assert not called and not (root / "Images").exists()

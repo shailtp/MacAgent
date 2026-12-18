@@ -33,7 +33,11 @@ def _parts(text: str) -> tuple[str, ...]:
 def _public(parts: tuple[str, ...]) -> None:
     for part in parts:
         name = unicodedata.normalize("NFKC", part).casefold()
-        if name.startswith(".") or name in {"library", "applications", "public"}:
+        if (
+            name.startswith(".")
+            or name.endswith(".icloud")
+            or name in {"library", "applications", "public"}
+        ):
             raise PolicyError("Hidden and protected locations are outside the mutation scope.")
 
 
@@ -47,6 +51,7 @@ class Identity:
     size: int
     modified: int
     birth: int
+    flags: int = 0
 
     @classmethod
     def from_stat(cls, value: os.stat_result) -> "Identity":
@@ -59,6 +64,7 @@ class Identity:
             value.st_size,
             value.st_mtime_ns,
             int(getattr(value, "st_birthtime", 0) * 10**9),
+            getattr(value, "st_flags", 0),
         )
 
     def directory_key(self) -> tuple[int, int, int, int, int]:
@@ -110,6 +116,9 @@ class Scope:
             top = self._directory(fd)
             current = top
             for component in path.relative_to(self.home).parts:
+                pending = os.stat(component, dir_fd=fd, follow_symlinks=False)
+                if getattr(pending, "st_flags", 0) & 0x40000000:
+                    raise PolicyError("Cloud-only directories are outside the local scope.")
                 child = os.open(component, flags, dir_fd=fd)
                 os.close(fd)
                 fd = child
@@ -122,7 +131,7 @@ class Scope:
 
     def _directory(self, fd: int) -> Identity:
         value = Identity.from_stat(os.fstat(fd))
-        if value.uid != self.uid or value.mode & 0o022:
+        if value.uid != self.uid or value.mode & 0o022 or value.flags & 0x40000000:
             raise PolicyError("Directories must be user-owned and writable only by their owner.")
         return value
 
@@ -132,6 +141,7 @@ class Scope:
             value is None
             or not stat.S_ISREG(value.mode)
             or value.uid != self.uid
+            or value.flags & 0x40000000
             or value.links != 1
             or value.device != entry.parent.device
             or value.mode & (stat.S_ISUID | stat.S_ISGID | 0o022)

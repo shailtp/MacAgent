@@ -11,10 +11,12 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from macagent.execution import macos
+from macagent.execution.runner import NativeRunner, run_native
 from macagent.security.approval import Approval, Challenge
 from macagent.security.paths import Entry, Identity, PolicyError, Scope
 from macagent.storage.journal import Journal, begin, finish
-from macagent.tools.contracts import RiskLevel
+from macagent.tools import desktop
+from macagent.tools.contracts import RiskLevel, ToolError
 
 
 class Operation(StrEnum):
@@ -22,6 +24,9 @@ class Operation(StrEnum):
     MOVE = "move"
     TRASH = "trash"
     TERMINATE = "terminate"
+    REVEAL = "reveal"
+    LAUNCH = "launch"
+    RUN_SHORTCUT = "run_shortcut"
     UNDO_MKDIR = "undo_mkdir"
     UNDO_MOVE = "undo_move"
     UNDO_TRASH = "undo_trash"
@@ -60,6 +65,8 @@ class Plan:
     destination_parent: tuple[int, int, int, int, int] | None = None
     identity: Identity | None = None
     process: macos.Process | None = None
+    native_target: str | None = None
+    native_label: str | None = None
 
     def canonical(self) -> bytes:
         action = self.action
@@ -74,6 +81,8 @@ class Plan:
                 "risk": self.risk,
                 "conditions": self.conditions(),
                 "process": asdict(self.process) if self.process else None,
+                "native_target": self.native_target,
+                "native_label": self.native_label,
                 "recovery": action.recovery.model_dump(mode="json") if action.recovery else None,
             },
             sort_keys=True,
@@ -98,6 +107,8 @@ class Plan:
             "destination": self.action.destination,
             "pid": self.action.pid,
             "executable": self.process.executable if self.process else None,
+            "native_target": self.native_target,
+            "native_label": self.native_label,
             "undoable": self.action.operation in {Operation.MKDIR, Operation.MOVE, Operation.TRASH},
             "reverses_run": self.action.undo_of,
         }
@@ -117,6 +128,8 @@ class Native:
     probe: Callable[[int], macos.Process] = macos.process_info
     signal: Callable[[macos.Process], bool] = macos.terminate
     check_trash: Callable[[], None] = macos.trash_available
+    desktop_runner: NativeRunner = run_native
+    app_running: Callable[[str], bool] = desktop.app_running
 
 
 class Mutations:
@@ -139,7 +152,7 @@ class Mutations:
         origin: str = "cli",
     ) -> Plan:
         self._route(origin)
-        if operation not in {"mkdir", "move", "trash", "terminate"}:
+        if operation not in {"mkdir", "move", "trash", "terminate", "reveal"}:
             raise PolicyError("The requested mutation is outside the allowlist.")
         op = Operation(operation)
         if (destination is not None) != (op == Operation.MOVE):
@@ -156,6 +169,16 @@ class Mutations:
                 str(scope.target(target)),
                 str(scope.target(destination)) if destination is not None else None,
             )
+        self._reviewable = self._prepare(action)
+        return self._reviewable
+
+    def prepare_desktop(self, operation: str, target: str, *, origin: str = "cli") -> Plan:
+        self._route(origin)
+        if operation not in {"launch", "run_shortcut"}:
+            raise PolicyError("This desktop action is outside the allowlist.")
+        if len(target) > 4096:
+            raise PolicyError("The selected desktop target is too long.")
+        action = Action(Operation(operation), str(self.home), source=target)
         self._reviewable = self._prepare(action)
         return self._reviewable
 
@@ -230,6 +253,12 @@ class Mutations:
                     if current != plan:
                         raise PolicyError("The target changed after preview.")
                     status, detail, inverse = self._perform(current, scope, source, destination)
+            except ToolError:
+                status, detail, inverse = (
+                    "uncertain",
+                    "The native request could not be verified.",
+                    None,
+                )
             except PolicyError:
                 status, detail, inverse = "denied", "Execution preconditions no longer hold.", None
             except OSError as error:
@@ -258,15 +287,22 @@ class Mutations:
         try:
             with self._inspect(action) as (plan, _, _, _):
                 return plan
+        except ToolError as error:
+            raise PolicyError(str(error)) from None
         except (OSError, ValueError):
             raise PolicyError(
                 "Could not safely inspect the target and its parent directories."
             ) from None
 
     @contextmanager
-    def _inspect(self, action: Action) -> Iterator[tuple[Plan, Scope, Entry | None, Entry | None]]:
-        scope = Scope(self.home, action.root, self.uid)
+    def _inspect(
+        self, action: Action
+    ) -> Iterator[tuple[Plan, Scope | None, Entry | None, Entry | None]]:
         op = action.operation
+        if op in {Operation.LAUNCH, Operation.RUN_SHORTCUT}:
+            yield self._desktop_plan(action), None, None, None
+            return
+        scope = Scope(self.home, action.root, self.uid)
         with ExitStack() as stack:
             _, root = stack.enter_context(scope.directory(scope.root))
             root_identity = root.directory_key()
@@ -317,7 +353,7 @@ class Mutations:
                 identity = scope.file(source)
             plan = Plan(
                 action,
-                RiskLevel.REVERSIBLE,
+                RiskLevel.HIGH_RISK if op == Operation.REVEAL else RiskLevel.REVERSIBLE,
                 root_identity,
                 source.parent.directory_key(),
                 destination_parent,
@@ -326,6 +362,20 @@ class Mutations:
             if action.recovery is not None:
                 self._verify_recovery(plan, action.recovery)
             yield plan, scope, source, destination
+
+    def _desktop_plan(self, action: Action) -> Plan:
+        if action.source is None or action.root != str(self.home):
+            raise PolicyError("The selected desktop action is invalid.")
+        root_identity = Identity.from_stat(self.home.stat()).directory_key()
+        if action.operation == Operation.LAUNCH:
+            target, identity = desktop.application(action.source)
+            return Plan(
+                action, RiskLevel.HIGH_RISK, root_identity, identity=identity, native_target=target
+            )
+        identifier, label = desktop.shortcut(action.source, runner=self.native.desktop_runner)
+        return Plan(
+            action, RiskLevel.HIGH_RISK, root_identity, native_target=identifier, native_label=label
+        )
 
     def _process(
         self, action: Action, scope: Scope, stack: ExitStack
@@ -367,18 +417,48 @@ class Mutations:
     def _perform(
         self,
         plan: Plan,
-        scope: Scope,
+        scope: Scope | None,
         source: Entry | None,
         destination: Entry | None,
     ) -> tuple[str, str, Recovery | None]:
         action = plan.action
         op = action.operation
+        if op in {Operation.LAUNCH, Operation.RUN_SHORTCUT}:
+            if plan.native_target is None or self._desktop_plan(action) != plan:
+                raise PolicyError("The desktop target changed before execution.")
+            desktop.request_gui(op, plan.native_target, runner=self.native.desktop_runner)
+            if op == Operation.RUN_SHORTCUT:
+                return (
+                    "verified",
+                    "Shortcuts reported completion; individual effects were not checked.",
+                    None,
+                )
+            if self.native.app_running(plan.native_target):
+                return "verified", "macOS reports the selected application is running.", None
+            return (
+                "uncertain",
+                "macOS accepted the request; resulting effects were not independently verified.",
+                None,
+            )
         if op == Operation.TERMINATE and plan.process is not None:
             return _verified(self.native.signal(plan.process), None)
-        if source is None or action.source is None:
+        if scope is None or source is None or action.source is None:
             raise PolicyError("No validated mutation target is available.")
         if source.identity() != plan.identity:
             raise PolicyError("The item changed before execution.")
+        if op == Operation.REVEAL:
+            with scope.parent(Path(action.source)) as named:
+                if (
+                    named.parent.directory_key() != source.parent.directory_key()
+                    or named.identity() != plan.identity
+                ):
+                    raise PolicyError("The Finder target changed before execution.")
+                desktop.request_gui(op, action.source, runner=self.native.desktop_runner)
+            return (
+                "uncertain",
+                "Finder accepted the reveal request; visible selection was not verified.",
+                None,
+            )
         if op == Operation.MKDIR:
             os.mkdir(source.name, mode=0o700, dir_fd=source.parent_fd)
             created = source.identity()

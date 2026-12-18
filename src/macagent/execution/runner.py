@@ -1,4 +1,5 @@
 import os
+import pwd
 import selectors
 import signal
 import subprocess
@@ -69,11 +70,20 @@ def run_native(
     if not argv or not argv[0].startswith("/") or argv[0] not in spec.executables:
         raise ToolError(ErrorCode.POLICY_DENIED, "The executable is outside this tool's allowlist.")
     deadline = time.monotonic() + spec.timeout_seconds
+    environment = _NATIVE_ENV
+    if argv[0] in {"/opt/homebrew/bin/brew", "/usr/local/bin/brew"}:
+        environment = {
+            **_NATIVE_ENV,
+            "HOME": pwd.getpwuid(os.getuid()).pw_dir,
+            "HOMEBREW_NO_AUTO_UPDATE": "1",
+            "HOMEBREW_NO_ANALYTICS": "1",
+            "HOMEBREW_NO_ENV_HINTS": "1",
+        }
     try:
         child = subprocess.Popen(  # noqa: S603 -- fixed native argv from the tool registry
             argv,
             cwd=context.cwd,
-            env=_NATIVE_ENV,
+            env=environment,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

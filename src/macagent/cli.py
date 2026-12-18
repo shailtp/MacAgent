@@ -4,6 +4,8 @@ import os
 import platform
 import sqlite3
 import sys
+from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
@@ -19,9 +21,10 @@ from macagent.config import DEFAULT_MODELS, ConfigError, Configuration, credenti
 from macagent.diagnostics import Diagnosis, DoctorReport
 from macagent.execution.mutations import Mutations, Outcome, Plan
 from macagent.providers.http import HTTPProvider
-from macagent.security.paths import PolicyError, account_home
+from macagent.security.paths import PolicyError, Scope, account_home
 from macagent.storage.journal import Journal
-from macagent.tools.contracts import RunContext, ToolIssue, ToolResult
+from macagent.tools import desktop, discovery, extended, organizer
+from macagent.tools.contracts import RunContext, ToolCall, ToolError, ToolIssue, ToolResult
 from macagent.tools.registry import ToolRegistry
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -222,6 +225,14 @@ def _review(mutations: Mutations, plan: Plan, dry_run: bool, as_json: bool) -> N
     console.print(Text(json.dumps(preview, ensure_ascii=True, indent=2)))
     if plan.process is not None:
         console.print(Text("Sends SIGTERM to this process. Termination cannot be undone."))
+    elif plan.action.operation.value in {"launch", "reveal", "run_shortcut"}:
+        console.print(
+            Text("This native request can change application state and has no automatic undo.")
+        )
+        if plan.action.operation.value == "run_shortcut":
+            console.print(
+                Text("The complete Shortcut may perform side effects, including network requests.")
+            )
     console.print(Text(f"Type approve {challenge.code} within 60 seconds to continue."))
     response = sys.stdin.readline(128).rstrip("\r\n")
     result: Outcome = mutations.execute(plan, response, interactive=interactive)
@@ -233,7 +244,15 @@ def _review(mutations: Mutations, plan: Plan, dry_run: bool, as_json: bool) -> N
 
 
 def _mutation_error(error: Exception, as_json: bool) -> None:
-    message = str(error) if isinstance(error, PolicyError) else "Local operation or journal failed."
+    if isinstance(error, PolicyError):
+        message = str(error)
+    elif isinstance(error, PermissionError):
+        message = (
+            "macOS denied access. Review folder-specific Files and Folders access "
+            "or choose another root."
+        )
+    else:
+        message = "Local operation or journal failed."
     _show_mutation({"status": "error", "detail": message}, as_json)
     raise typer.Exit(1)
 
@@ -291,12 +310,215 @@ app.command()(undo)
 app.command()(history)
 
 
+RootOption = Annotated[str, typer.Option(help="Explicit existing directory under your home.")]
+NetworkOption = Annotated[
+    bool, typer.Option("--allow-network", help="Permit a disclosed external request.")
+]
+
+
+def _scope(root: str) -> Scope:
+    if diagnostics.host_os() != "Darwin" or os.geteuid() == 0 or os.getuid() != os.geteuid():
+        raise PolicyError("Use a standard macOS user account for native tools.")
+    return Scope(account_home(), root, os.geteuid())
+
+
+def _native_report(callback: Callable[[], dict[str, object]], as_json: bool) -> None:
+    try:
+        if diagnostics.host_os() != "Darwin":
+            raise PolicyError("This tool requires macOS.")
+        report = callback()
+        if as_json:
+            typer.echo(json.dumps(report, ensure_ascii=True))
+        else:
+            Console().print(Text(json.dumps(report, indent=2, ensure_ascii=False)))
+    except ToolError as error:
+        _show_mutation(
+            {"status": "unavailable", "code": error.code.value, "detail": str(error)}, as_json
+        )
+        raise typer.Exit(1) from None
+    except (PolicyError, OSError, sqlite3.Error) as error:
+        _mutation_error(error, as_json)
+
+
+def find(query: str, root: RootOption, as_json: JsonOption = False) -> None:
+    """Find files by literal filename within a chosen directory."""
+    _native_report(lambda: discovery.search(_scope(root), query), as_json)
+
+
+def duplicates(root: RootOption, as_json: JsonOption = False) -> None:
+    """Find duplicate regular files by size and SHA-256."""
+    _native_report(lambda: discovery.duplicates(_scope(root)), as_json)
+
+
+def organize(
+    root: RootOption,
+    apply: Annotated[bool, typer.Option("--apply", help="Review each proposed change.")] = False,
+    as_json: JsonOption = False,
+    dry_run: DryRunOption = False,
+) -> None:
+    """Preview Downloads organization, or approve each journaled move."""
+    try:
+        if apply and dry_run:
+            raise PolicyError("Choose either --dry-run or --apply.")
+        if apply and (as_json or not (sys.stdin.isatty() and sys.stderr.isatty())):
+            raise PolicyError(
+                "Applying organization requires an interactive terminal in text mode."
+            )
+        scope = _scope(root)
+        moves, limited, skipped = organizer.preview(scope)
+        report: dict[str, object] = {
+            "moves": [asdict(move) for move in moves],
+            "limited": limited,
+            "skipped": skipped,
+        }
+        _show_mutation(report, as_json)
+        if not apply:
+            return
+        engine = Mutations(scope.home, diagnostics.host_os())
+        for move in moves:
+            folder = scope.target(move.folder)
+            try:
+                with scope.directory(folder):
+                    pass
+            except FileNotFoundError:
+                _review(engine, engine.prepare("mkdir", root, move.folder), False, False)
+            _review(
+                engine, engine.prepare("move", root, move.source, move.destination), False, False
+            )
+    except (PolicyError, OSError, sqlite3.Error) as error:
+        _mutation_error(error, as_json)
+
+
+def reveal(
+    target: str, root: RootOption, dry_run: DryRunOption = False, as_json: JsonOption = False
+) -> None:
+    """Reveal a scoped file in Finder after approval."""
+    mutate("reveal", target, root, dry_run=dry_run, as_json=as_json)
+
+
+def _desktop_action(operation: str, target: str, dry_run: bool, as_json: bool) -> None:
+    try:
+        if not dry_run and not (sys.stdin.isatty() and sys.stderr.isatty()):
+            raise PolicyError("Mutation approval requires an interactive terminal.")
+        engine = Mutations(account_home(), diagnostics.host_os())
+        _review(engine, engine.prepare_desktop(operation, target), dry_run, as_json)
+    except (PolicyError, OSError, sqlite3.Error) as error:
+        _mutation_error(error, as_json)
+
+
+def launch(target: str, dry_run: DryRunOption = False, as_json: JsonOption = False) -> None:
+    """Review and launch one installed application."""
+    _desktop_action("launch", target, dry_run, as_json)
+
+
+shortcuts_app = typer.Typer(no_args_is_help=True)
+
+
+def shortcuts_list(as_json: JsonOption = False) -> None:
+    """List local shortcuts and their exact identifiers."""
+    _native_report(lambda: {"shortcuts": desktop.shortcut_list()}, as_json)
+
+
+def shortcuts_run(
+    identifier: str, dry_run: DryRunOption = False, as_json: JsonOption = False
+) -> None:
+    """Run an explicitly selected local shortcut after approval."""
+    _desktop_action("run_shortcut", identifier, dry_run, as_json)
+
+
+shortcuts_app.command("list")(shortcuts_list)
+shortcuts_app.command("run")(shortcuts_run)
+app.add_typer(shortcuts_app, name="shortcuts")
+
+
+def port(number: int, as_json: JsonOption = False) -> None:
+    """Identify visible owner processes for one TCP listening port."""
+    _native_report(lambda: extended.port_owner(number), as_json)
+
+
+def network(
+    probe: Annotated[bool, typer.Option("--probe", help="Probe https://www.apple.com/.")] = False,
+    allow_network: NetworkOption = False,
+    as_json: JsonOption = False,
+) -> None:
+    """Inspect interfaces, DNS, and routes, optionally probing Apple HTTPS."""
+
+    def report() -> dict[str, object]:
+        if probe and not allow_network:
+            raise PolicyError(
+                "The HTTPS probe contacts www.apple.com; pass --allow-network to consent."
+            )
+        result = extended.network_report()
+        if probe:
+            try:
+                result["probe"] = extended.probe_network()
+            except ToolError as error:
+                result["probe"] = {
+                    "status": "unavailable",
+                    "code": error.code.value,
+                    "detail": str(error),
+                }
+        return result
+
+    _native_report(report, as_json)
+
+
+def brew(
+    outdated: Annotated[
+        bool, typer.Option("--outdated", help="Check available package metadata.")
+    ] = False,
+    allow_network: NetworkOption = False,
+    as_json: JsonOption = False,
+) -> None:
+    """Inspect Homebrew inventory or opt in to outdated checks."""
+
+    def report() -> dict[str, object]:
+        if outdated:
+            if not allow_network:
+                raise PolicyError(
+                    "Homebrew may contact its package metadata services; pass --allow-network."
+                )
+            return extended.outdated()
+        result = ToolRegistry().execute(ToolCall(name="homebrew"), RunContext(os_name="Darwin"))
+        return dict(result.model_dump(mode="json"))
+
+    _native_report(report, as_json)
+
+
+def performance(as_json: JsonOption = False) -> None:
+    """Report local memory, CPU, and battery observations."""
+    _native_report(extended.performance, as_json)
+
+
+for command in (find, duplicates, organize, reveal, launch, port, network, brew, performance):
+    app.command()(command)
+
+
 def main() -> None:
     args = sys.argv[1:]
     if (
         args
         and not args[0].startswith("-")
-        and args[0] not in {"ask", "plan", "doctor", "diagnose", "mutate", "undo", "history"}
+        and args[0]
+        not in {
+            "ask",
+            "plan",
+            "doctor",
+            "diagnose",
+            "mutate",
+            "undo",
+            "history",
+            "find",
+            "duplicates",
+            "organize",
+            "reveal",
+            "launch",
+            "shortcuts",
+            "port",
+            "network",
+            "brew",
+            "performance",
+        }
     ):
         args.insert(0, "ask")
     app(args=args)

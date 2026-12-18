@@ -87,3 +87,42 @@ Every change and undo requires a fresh, one-time approval in an interactive term
 `history` lists the most recent 100 redacted records. SQLite stores approvals, execution results, and private inverse metadata in `~/.macagent/journal.sqlite3`. Verified moves record their inverse paths for undo. Those paths are private local metadata and are omitted from `history`. Failed or interrupted verification is shown as `uncertain`. Review actual state before retrying an uncertain operation.
 
 The scope rejects symlinks, hard-linked source files, protected or hidden locations, non-user-owned targets, and mounted volumes. MacAgent rechecks identities before acting and opens file parents by directory descriptor. A same-account process can still race a file-name operation. Foundation's Trash call resolves an absolute path, and macOS `kill` uses a numeric PID. The tool revalidates immediately beforehand, but these interfaces leave a residual race. Mutations are macOS-only, and Trash availability also depends on local permissions.
+
+## Native macOS tools
+
+Milestone 4 adds explicit local commands for file discovery, optimization, and native app integration. File commands require an existing directory below the user's home. Paths and native evidence stay local.
+
+```sh
+uv run macagent find Screenshot --root "$HOME/Desktop" --json
+uv run macagent duplicates --root "$HOME/Downloads"
+uv run macagent organize --root "$HOME/Downloads"
+uv run macagent port 11434
+uv run macagent performance
+uv run macagent network
+uv run macagent brew
+```
+
+- `find` uses a literal filename query against Spotlight and a bounded directory scan. The result records index availability, skipped files, and search limits. Check folder-specific macOS access when a scope is inaccessible.
+- `duplicates` groups by size, streams SHA-256, and rechecks identities. It reads only eligible local regular files in the explicit scope. It reports duplicates for review without deleting or moving anything.
+- `organize` previews extension-based categories for up to 50 top-level files. It handles collisions by adding a numbered suffix. `--apply` reviews and approves each directory creation and atomic, journaled move individually. Use `history` and `undo` for eligible moves.
+- `port` reports the process name and PID of visible TCP listeners for one port. `performance` combines CPU, VM, battery, and available pressure and swap observations. A snapshot alone cannot establish the cause of a slowdown or attribute battery drain to an app.
+
+Desktop actions have the existing exact-action approval and audit gate. Use `--dry-run` for the preview.
+
+```sh
+uv run macagent reveal "Screenshot.png" --root "$HOME/Desktop" --dry-run
+uv run macagent launch Calculator --dry-run
+uv run macagent shortcuts list
+uv run macagent shortcuts run SHORTCUT_ID --dry-run
+```
+
+Apps are selected from standard macOS application directories. Shortcuts are selected by their listed identifier and can perform independent side effects. Actual Finder selection may not be independently observable, and the journal reports uncertainty if verification is unavailable. These actions do not have automatic undo. Shortcut definition changes under an unchanged name and ID remain a native interface limitation.
+
+Network and Homebrew checks contact external services only through the explicitly permitted options below. The HTTPS probe sends a HEAD request to Apple. Homebrew's metadata access may use its cache. The outdated check verifies that the existing portable Ruby runtime is present before invoking Homebrew and disables auto-update and analytics for the invocation.
+
+```sh
+uv run macagent network --probe --allow-network
+uv run macagent brew --outdated --allow-network
+```
+
+The fallback scan caps traversal at 5,000 entries and eight nested levels, with a deadline and a 50-result limit. Duplicate hashing caps each file at 32 MiB and total input at 128 MiB. Hidden paths, symbolic links, other volumes, package interiors, and recognizable cloud-only or incompletely allocated files are excluded. Directory metadata and provider behavior can vary, so these checks are conservative and cannot guarantee that every synced file is locally available. No cloud download is explicitly requested. See the [Milestone 4 smoke test](docs/milestone-4-smoke.md) for tested native behavior and restrictions.

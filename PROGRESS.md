@@ -108,3 +108,33 @@
 - Mutations are initiated through explicit CLI commands, scoped below the account home from the OS user database. A plan grants permission to one action for 60 seconds. A separate approval is necessary for undo.
 - The audit view omits exact operands. The private SQLite recovery data retains only the paths and identity metadata needed for verified undo. The current user's ability to edit that local store is outside the journal trust boundary.
 - Descriptor-relative filesystem operations, exclusive rename, and process birth-time revalidation reduce races. Same-account filename replacement, Foundation path resolution, and the final PID-to-signal interval remain residual races. Unsupported conditions fail closed. No long-term history retention controls were added in this milestone.
+
+## Milestone 4 · Native macOS specialization
+
+**Status** · Implemented locally. Full automated checks and partial real-device smoke completed. Live desktop, external network, and available-index verification remain pending review.
+
+### Completed work
+
+- [x] Scoped literal Spotlight lookup and bounded fallback scanning with explicit indexing/permission limitations.
+- [x] Size-grouped SHA-256 duplicate detection with identity revalidation, symlink/volume restrictions, and cloud-placeholder exclusions.
+- [x] Deterministic Downloads organization previews, collision handling, and the existing journaled move and approval service for applied changes.
+- [x] Finder reveal, installed application launch, and selected Shortcuts execution behind exact-action approval and redacted auditing.
+- [x] Local TCP port owner, interface/DNS/route, memory-pressure/swap, CPU, battery, and Homebrew reports. Optional HTTPS and outdated checks require explicit network opt-in.
+
+### Acceptance results
+
+| Criterion | Result |
+| --- | --- |
+| Find screenshots and locate duplicate files | Passed with real temporary Unicode filenames and SHA-256 hashing. Spotlight was unavailable here, so the scoped fallback demonstrated discovery. |
+| Identify port owner and explain pressure | Real native TCP lookup succeeded. Free-memory metric was available. Kernel pressure state was restricted and reported unavailable. |
+| Preview Downloads organization | Passed. Collision fixture exercised actual atomic move and checked original modification time. |
+| Reveal in Finder | Preview and approved fixed-argv dispatch tested. Live Finder selection remains unverified. |
+| TCC, incomplete index, Unicode, spaces, collisions, cloud placeholders, external volumes, unavailable apps | Covered by passing tests. External volumes and ambiguous/cloud-only files are refused. |
+
+### Verification and open issues
+
+- The user confirmed the previous Milestone 3 commit passed GitHub Actions after a hosted runner capacity failure. The local full suite for that commit passed 65 tests.
+- Ruff and strict mypy passed against the dependency-complete Python 3.13 environment. Full pytest passed 82 cases, including CLI integration and native specialization fixtures. The [real-device smoke record](docs/milestone-4-smoke.md) records actual macOS coverage.
+- Live Finder effects, app launch, personal Shortcuts, external HTTPS and Homebrew metadata checks were not exercised because they require user approval or network access outside the test scope. Actual Spotlight indexing and successful DNS/route/kernel pressure access also remain unverified on an unrestricted Mac.
+- The model-facing registry remains read-only. Scoped, argument-bearing native tools and side effects use explicit CLI commands. GUI actions reuse the existing approval and SQLite journal; network probes and outdated metadata checks require their explicit opt-in flag.
+- The duplicate scanner excludes identifiable dataless, incompletely allocated and placeholder files, with residual metadata and race limitations. A Shortcut can change its internal definition while keeping the same visible name and ID, and Finder selection cannot be confirmed by `open` alone. Unverified effects are reported as uncertain.
