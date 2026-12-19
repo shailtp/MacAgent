@@ -138,3 +138,23 @@
 - Live Finder effects, app launch, personal Shortcuts, external HTTPS and Homebrew metadata checks were not exercised because they require user approval or network access outside the test scope. Actual Spotlight indexing and successful DNS/route/kernel pressure access also remain unverified on an unrestricted Mac.
 - The model-facing registry remains read-only. Scoped, argument-bearing native tools and side effects use explicit CLI commands. GUI actions reuse the existing approval and SQLite journal; network probes and outdated metadata checks require their explicit opt-in flag.
 - The duplicate scanner excludes identifiable dataless, incompletely allocated and placeholder files, with residual metadata and race limitations. A Shortcut can change its internal definition while keeping the same visible name and ID, and Finder selection cannot be confirmed by `open` alone. Unverified effects are reported as uncertain.
+
+## Milestone 5 · Context, workflows, and terminal experience
+
+**Status** · Implemented locally. Automated acceptance tests passed. Interactive GUI-terminal coverage remains pending review.
+
+### Completed work
+
+- [x] Added transactional SQLite schema migration for the existing journal and new preferences, opted-in sessions, runs, tool-run metadata, and named workflows. Preserve verified undo records during migration.
+- [x] Added validated preference inspection, save and delete, plus opt-in session context and fresh diagnostic follow-ups. Store only allowlisted topic/status metadata, never raw prompts, observations, metrics, or API keys.
+- [x] Added retention, export, targeted delete, and approved category-clear and audit-prune controls, with private permissions and SQLite secure deletion enabled.
+- [x] Added declarative version-1 workflows with strict typed arguments, declared risks, previews, scoped validation, per-sensitive-read consent, and current mutation approval and verification. Runs stop at their first failed step.
+- [x] Added Zsh script generation, completion registration, optional alias function, no-color output, and streamed local observations. JSON stays on stdout and progress and approvals use stderr. No automatic shell configuration edits or MCP connections.
+
+### Verification and limits
+
+- The user confirmed Milestone 4 commit `ee9f960` was pushed and passed GitHub Actions.
+- Full pytest passed 103 cases, including 90 unit and 13 CLI integration cases, in the dependency-complete Python 3.13 environment. Ruff and strict mypy passed (48 files). The same 90 unit cases also passed under Python 3.12. The added tests cover migration, private permissions, preference validation and deletion, session isolation, retention and secure metadata handling, fresh follow-up evidence, workflow schema and approval, changed scope and stop-on-failure behavior, CLI commands, and Zsh idempotence and completion.
+- A real Zsh 5.9 smoke on macOS 27.2.1 arm64 invoked the installed entry point through `ma` after sourcing the generated script twice from a temporary working directory. Native doctor returned its expected partial status and forwarded exit code 1, with no startup file created. The process environment identified Ghostty. Ghostty and Terminal.app are installed; individual interactive GUI sessions and iTerm2 were not exercised.
+- Session and workflow databases, approved mutations, and deletion controls were tested with temporary fixtures exclusively. No personal account history or shell files were modified. Workflows are intentionally limited to the declared offline diagnostic and explicit approval-backed tool steps. External MCP adapters remain optional and disabled.
+- Verification commands used the existing dependency-complete environment: `uv run --offline --no-sync pytest -q`, Ruff, strict mypy, and `PYTHONPATH=src /opt/anaconda3/bin/python -m pytest tests/unit -q`. Actual CI for Milestone 5 and interactive terminal review remain open. Live Ollama and native GUI/Trash checks from prior milestones still require an appropriate environment.

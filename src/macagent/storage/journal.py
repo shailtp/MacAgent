@@ -11,17 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from macagent.security.paths import PolicyError
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS audit (
-    run_id TEXT PRIMARY KEY, operation TEXT NOT NULL, risk TEXT NOT NULL,
-    status TEXT NOT NULL, approved_at REAL NOT NULL, finished_at REAL,
-    preconditions TEXT NOT NULL, detail TEXT, undo_of TEXT REFERENCES audit(run_id)
-);
-CREATE TABLE IF NOT EXISTS recovery (
-    run_id TEXT PRIMARY KEY REFERENCES audit(run_id), inverse TEXT NOT NULL
-);
-"""
+from macagent.storage.migrations import migrate, version
 
 
 class Journal:
@@ -62,7 +52,8 @@ class Journal:
             try:
                 conn.execute("PRAGMA foreign_keys = ON")
                 conn.execute("PRAGMA synchronous = FULL")
-                conn.executescript(_SCHEMA)
+                conn.execute("PRAGMA secure_delete = ON")
+                migrate(conn)
                 with conn:
                     conn.execute(
                         "UPDATE audit SET status='uncertain', finished_at=?, detail=? "
@@ -85,6 +76,7 @@ class Journal:
             return
         conn = sqlite3.connect(self.database.as_uri() + "?mode=ro", uri=True, timeout=1)
         try:
+            version(conn)
             yield conn
         finally:
             conn.close()

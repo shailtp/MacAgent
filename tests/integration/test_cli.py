@@ -16,7 +16,7 @@ def _denied(
     spec: ToolSpec,
     context: RunContext,
     *,
-    allow_empty_exit_one: bool = False
+    allow_empty_exit_one: bool = False,
 ) -> str:
     raise ToolError(ErrorCode.PERMISSION_DENIED, "macOS denied access to this evidence.")
 
@@ -74,6 +74,7 @@ def test_agent_dry_run_json(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
     )
     monkeypatch.setattr(diagnostics, "host_os", lambda: "Darwin")
     monkeypatch.setattr(cli, "load_config", Configuration)
+    monkeypatch.setattr(cli, "account_home", lambda: tmp_path.resolve())
     monkeypatch.setattr(cli, "HTTPProvider", lambda *_: fake)
     monkeypatch.setattr(cli, "ToolRegistry", lambda: ToolRegistry(_denied))
     monkeypatch.chdir(tmp_path)
@@ -171,3 +172,153 @@ def test_milestone_four_cli_scope_and_network_consent(
         result = runner.invoke(cli.app, [*args, "--json"])
         assert result.exit_code == 1 and "--allow-network" in result.stdout
     assert not called and not (root / "Images").exists()
+
+
+def test_session_cli_opt_in_rechecks_live_state_and_persists_no_observation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from macagent.config import Configuration
+    from macagent.providers.base import Proposal
+    from macagent.providers.fake import FakeProvider
+
+    home = tmp_path.resolve()
+    monkeypatch.setattr(cli, "account_home", lambda: home)
+    monkeypatch.setattr(diagnostics, "host_os", lambda: "Darwin")
+    monkeypatch.setattr(cli, "load_config", Configuration)
+    available = [123_456, 654_321, 999_999]
+
+    def native(
+        argv: tuple[str, ...],
+        spec: ToolSpec,
+        context: RunContext,
+        *,
+        allow_empty_exit_one: bool = False,
+    ) -> str:
+        free = available.pop(0)
+        return (
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+            f"/dev/disk1 1000000 1 {free} 2% /\n"
+        )
+
+    def provider(*args: object) -> FakeProvider:
+        return FakeProvider(
+            [Proposal(tool="disk", arguments={}), Proposal(tool="finish", arguments={})]
+        )
+
+    monkeypatch.setattr(cli, "HTTPProvider", provider)
+    monkeypatch.setattr(cli, "ToolRegistry", lambda: ToolRegistry(native))
+    runner = CliRunner()
+    normal = runner.invoke(cli.app, ["ask", "disk space", "--json"])
+    assert normal.exit_code == 0, normal.output
+    assert not (home / ".macagent").exists()
+    first = runner.invoke(
+        cli.app, ["ask", "disk space fixture-private", "--session", "work", "--json"]
+    )
+    second = runner.invoke(cli.app, ["ask", "check again", "--session", "work", "--json"])
+    assert first.exit_code == second.exit_code == 0, (first.output, second.output)
+    assert "654,321" in json.loads(first.stdout)["answer"]
+    assert "999,999" in json.loads(second.stdout)["answer"]
+    exported = runner.invoke(cli.app, ["data", "export", "--json"])
+    assert exported.exit_code == 0, exported.output
+    assert "fixture-private" not in exported.stdout and "654321" not in exported.stdout
+    assert len(json.loads(exported.stdout)["runs"]) == 2
+    session = runner.invoke(cli.app, ["session", "show", "work", "--json"])
+    assert len(json.loads(session.stdout)["runs"]) == 2
+    cleared = runner.invoke(cli.app, ["session", "delete", "work", "--json"])
+    assert json.loads(cleared.stdout)["deleted"] is True
+
+
+def test_workflow_and_preference_cli_review_export_and_denial(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path.resolve()
+    monkeypatch.setattr(cli, "account_home", lambda: home)
+    monkeypatch.setattr(diagnostics, "host_os", lambda: "Darwin")
+    root = home / "folder"
+    root.mkdir(mode=0o700)
+    workflow = home / "workflow.json"
+    workflow.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "steps": [
+                    {
+                        "kind": "mutation",
+                        "risk": "reversible",
+                        "operation": "mkdir",
+                        "root": str(root),
+                        "target": "output",
+                    },
+                ],
+            }
+        )
+    )
+    runner = CliRunner()
+    saved = runner.invoke(cli.app, ["workflow", "save", "example", str(workflow), "--json"])
+    assert saved.exit_code == 0, saved.output
+    preview = runner.invoke(cli.app, ["workflow", "run", "example", "--dry-run", "--json"])
+    assert preview.exit_code == 0 and json.loads(preview.stdout)["steps"][0]["operation"] == "mkdir"
+    denied = runner.invoke(
+        cli.app, ["workflow", "run", "example", "--json"], input="approve anything\n"
+    )
+    assert denied.exit_code == 1 and "interactive approval" in denied.stdout
+    assert not (root / "output").exists()
+    result = runner.invoke(cli.app, ["config", "set", "model", "llama3.2", "--json"])
+    assert result.exit_code == 0, result.output
+    result = runner.invoke(cli.app, ["config", "list", "--json"])
+    assert json.loads(result.stdout)["saved"] == {"model": "llama3.2"}
+    denied = runner.invoke(cli.app, ["data", "clear", "workflows", "--json"], input="yes\n")
+    assert denied.exit_code == 1 and "interactive terminal" in denied.stdout
+    deleted = runner.invoke(cli.app, ["workflow", "delete", "example", "--json"])
+    assert deleted.exit_code == 0 and json.loads(deleted.stdout)["deleted"]
+
+
+def test_shell_init_and_no_color_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from macagent.shell.zsh import SCRIPT
+
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr(cli, "account_home", lambda: tmp_path.resolve())
+    runner = CliRunner()
+    first = runner.invoke(cli.app, ["shell", "init", "zsh"])
+    second = runner.invoke(cli.app, ["shell", "init", "zsh"])
+    assert first.exit_code == second.exit_code == 0 and first.stdout == second.stdout == SCRIPT
+    colorless = runner.invoke(cli.app, ["--no-color", "config", "list"])
+    assert colorless.exit_code == 0 and "\x1b[" not in colorless.stdout
+    assert not (tmp_path / ".zshrc").exists() and not (tmp_path / ".macagent").exists()
+
+
+def test_read_only_workflow_records_only_step_metadata(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path.resolve()
+    monkeypatch.setattr(cli, "account_home", lambda: home)
+    monkeypatch.setattr(diagnostics, "host_os", lambda: "Darwin")
+    workflow = home / "disk.json"
+    workflow.write_text(
+        '{"version":1,"steps":[{"kind":"diagnostic","risk":"read_only","tool":"disk"}]}'
+    )
+
+    def native(
+        argv: tuple[str, ...],
+        spec: ToolSpec,
+        context: RunContext,
+        *,
+        allow_empty_exit_one: bool = False,
+    ) -> str:
+        assert argv == ("/bin/df", "-kP", "/")
+        return (
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+            "/dev/disk1 1000000 1 876543 2% /\n"
+        )
+
+    monkeypatch.setattr(cli, "ToolRegistry", lambda: ToolRegistry(native))
+    runner = CliRunner()
+    saved = runner.invoke(cli.app, ["workflow", "save", "space", str(workflow), "--json"])
+    assert saved.exit_code == 0, saved.output
+    output = runner.invoke(cli.app, ["workflow", "run", "space", "--json"])
+    assert output.exit_code == 0, output.output
+    assert json.loads(output.stdout)["steps"][0]["result"]["evidence"]["available_kib"] == 876543
+    exported = runner.invoke(cli.app, ["data", "export", "--json"])
+    data = json.loads(exported.stdout)
+    assert data["runs"][0]["workflow"] == "space" and data["tool_runs"][0]["tool"] == "disk"
+    assert "876543" not in exported.stdout

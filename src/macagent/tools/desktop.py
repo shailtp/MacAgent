@@ -17,7 +17,7 @@ APP_ROOTS = (
 )
 
 
-def application(target: str) -> tuple[str, Identity]:
+def application_candidates(target: str) -> list[Path]:
     value = Path(target)
     if value.is_absolute():
         if value.parent not in APP_ROOTS or not re.fullmatch(r"[\w][\w .()+-]{0,104}", value.name):
@@ -28,8 +28,12 @@ def application(target: str) -> tuple[str, Identity]:
             raise PolicyError("Select one installed application by name or absolute bundle path.")
         name = target if target.endswith(".app") else target + ".app"
         choices = [base / name for base in APP_ROOTS]
+    return choices
+
+
+def application(target: str) -> tuple[str, Identity]:
     found = []
-    for candidate in choices:
+    for candidate in application_candidates(target):
         try:
             info = candidate.lstat()
             if (
@@ -70,11 +74,15 @@ def shortcut_list(*, runner: NativeRunner = run_native) -> list[dict[str, str]]:
     return rows[:200]
 
 
-def shortcut(target: str, *, runner: NativeRunner) -> tuple[str, str]:
+def shortcut_identifier(target: str) -> str:
     try:
-        identifier = str(uuid.UUID(target))
+        return str(uuid.UUID(target))
     except ValueError:
         raise PolicyError("Select the exact shortcut ID from the Shortcuts list.") from None
+
+
+def shortcut(target: str, *, runner: NativeRunner) -> tuple[str, str]:
+    identifier = shortcut_identifier(target)
     found = [row for row in shortcut_list(runner=runner) if row["id"] == identifier]
     if len(found) != 1:
         raise PolicyError("The shortcut is unavailable or ambiguous.")

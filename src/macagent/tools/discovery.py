@@ -110,7 +110,7 @@ def _indexed_file(scope: Scope, path: str) -> File | None:
         return None
 
 
-def search(scope: Scope, term: str, *, runner: NativeRunner = run_native) -> dict[str, object]:
+def validate_term(term: str) -> str:
     term = term.strip()
     if (
         not 1 <= len(term) <= 80
@@ -118,6 +118,11 @@ def search(scope: Scope, term: str, *, runner: NativeRunner = run_native) -> dic
         or not all(char.isalnum() or char in " ._-()" for char in term)
     ):
         raise PolicyError("Use a short literal filename fragment, without Spotlight operators.")
+    return term
+
+
+def search(scope: Scope, term: str, *, runner: NativeRunner = run_native) -> dict[str, object]:
+    term = validate_term(term)
     # Verify the root before invoking Spotlight, which otherwise searches any supplied location.
     _validate_scan_root(scope)
     with scope.directory(scope.root):

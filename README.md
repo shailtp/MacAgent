@@ -126,3 +126,83 @@ uv run macagent brew --outdated --allow-network
 ```
 
 The fallback scan caps traversal at 5,000 entries and eight nested levels, with a deadline and a 50-result limit. Duplicate hashing caps each file at 32 MiB and total input at 128 MiB. Hidden paths, symbolic links, other volumes, package interiors, and recognizable cloud-only or incompletely allocated files are excluded. Directory metadata and provider behavior can vary, so these checks are conservative and cannot guarantee that every synced file is locally available. No cloud download is explicitly requested. See the [Milestone 4 smoke test](docs/milestone-4-smoke.md) for tested native behavior and restrictions.
+
+## Preferences, sessions, workflows, and Zsh
+
+Milestone 5 adds a versioned local SQLite store at `~/.macagent/journal.sqlite3`. The existing audit and undo records migrate in place on the first authorized database write. `config list` shows saved database preferences. The legacy `~/.config/macagent/config.toml` remains a fallback. Explicit command-line provider and model choices take priority, followed by database preferences, then the TOML file. Changing or deleting a saved provider clears its associated saved model.
+
+```sh
+uv run macagent config set provider ollama
+uv run macagent config set model llama3.2
+uv run macagent config set retention_days 30
+uv run macagent config list --json
+uv run macagent config delete model
+```
+
+API keys remain environment-only. Session recording requires `--session NAME` on each `ask` or `plan` invocation. A session stores diagnostic topic names, run status, and tool statuses. Exact queries, answers, file contents, raw native output, metrics, and credentials stay out of session records. A supported follow-up such as `check again` reuses the previous diagnostic topics and collects fresh evidence.
+
+```sh
+uv run macagent ask "Check my disk space" --session laptop --local-only
+uv run macagent ask "check again" --session laptop --local-only
+uv run macagent session list
+uv run macagent session show laptop --json
+uv run macagent session delete laptop
+```
+
+Named workflows are versioned JSON definitions, imported explicitly from a local user-owned `.json` file. A workflow can contain registered diagnostics, scoped file searches and duplicate checks, port lookups, approved file/process actions, and desktop actions. Each step declares its risk, which is checked against current policy.
+
+For example, save this JSON as `disk-workflow.json` in your project folder.
+
+```json
+{
+  "version": 1,
+  "steps": [
+    {"kind": "diagnostic", "risk": "read_only", "tool": "disk"},
+    {"kind": "diagnostic", "risk": "read_only", "tool": "memory"}
+  ]
+}
+```
+
+```sh
+uv run macagent workflow save health disk-workflow.json
+uv run macagent workflow show health
+uv run macagent workflow run health --dry-run
+uv run macagent workflow run health --json
+uv run macagent workflow delete health
+```
+
+The preview displays ordered declarations without executing tools. The actual run verifies each current target, requires separate interactive approval for sensitive reads and mutations, and stops at the first failed or uncertain step. Saved definitions do not grant authority by themselves. Partial effects from previously approved steps remain in the undo journal. The following are additional step forms. Replace `/Users/example/Downloads` with an existing directory under your own account home.
+
+```json
+[
+  {"kind":"find","risk":"sensitive_read","root":"/Users/example/Downloads","query":"Screenshot"},
+  {"kind":"mutation","risk":"reversible","operation":"move","root":"/Users/example/Downloads","target":"photo.png","destination":"Images/photo.png"},
+  {"kind":"port","risk":"read_only","port":11434}
+]
+```
+
+A workflow has at most 20 steps. Use the corresponding `mkdir`, `trash`, `terminate`, and `reveal` mutation operation with its current risk. Desktop steps declare `{"kind":"desktop","risk":"high_risk","operation":"launch","target":"Calculator"}` or use `run_shortcut` with an exact shortcut identifier. Saved workflows use local diagnostic tools. External connectivity probes and Homebrew metadata requests remain explicit commands.
+
+### Local data controls
+
+The default retention window is 30 days for opted-in sessions and workflow run metadata. Expired records are omitted from active views and pruned on eligible writes or an explicit `data prune` command. Mutation audit and undo records are retained until explicitly pruned or cleared. `data prune --audit` requires confirmation and expires eligible old audit records while preserving uncertain or dependent records. Clearing audit records also removes the corresponding ability to undo them. It leaves the actual filesystem state intact.
+
+```sh
+uv run macagent data export --json
+uv run macagent data export --include-recovery --json
+uv run macagent data prune
+uv run macagent data clear sessions
+```
+
+Export includes explicitly saved workflow definitions and may therefore contain user-supplied filenames and paths. `--include-recovery` adds private inverse metadata. Use `data clear preferences`, `data clear workflows`, or `data clear audit` to clear a category after interactive confirmation. SQLite storage remains private and local. No periodic collection or cleanup process runs.
+
+### Zsh and terminal output
+
+Print and review the optional Zsh integration with `uv run macagent shell init zsh`. To use it regularly, ensure the installed `macagent` executable is available on `PATH`, save the printed script to a file, then source it manually after Zsh completion initialization. It adds an optional `ma` function, preserves arguments, the current directory and exit status, and registers command completion when `compdef` is available. Re-sourcing the script is idempotent and leaves startup files untouched.
+
+Use `NO_COLOR=1` or the global `--no-color` flag before a command for plain output. `--json` keeps structured output on stdout. Progress and interactive approval prompts go to stderr. Ctrl-C cancels an active agent or workflow run. MCP integration remains disabled.
+
+```sh
+uv run macagent --no-color doctor
+uv run macagent shell init zsh
+```

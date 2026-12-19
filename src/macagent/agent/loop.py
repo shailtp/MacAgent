@@ -26,6 +26,8 @@ class AgentReport(BaseModel):
     answer: str = ""
     issue: str | None = None
     evidence: list[Evidence] = Field(default_factory=list)
+    topics: list[str] = Field(default_factory=list)
+    tool_runs: list[tuple[str, str]] = Field(default_factory=list)
     planned: list[str] = Field(default_factory=list)
     unavailable: dict[str, str] = Field(default_factory=dict)
     input_tokens: int = 0
@@ -78,6 +80,7 @@ async def run_agent(
     allow_cloud: bool = False,
     wall_seconds: float = 60,
     progress: Callable[[str], None] | None = None,
+    previous_topics: tuple[str, ...] = (),
 ) -> AgentReport:
     report = AgentReport(mode=mode)
     if provider.is_cloud and (local_only or not allow_cloud):
@@ -86,9 +89,10 @@ async def run_agent(
         return _finish(report, "error", "MacAgent diagnostics require macOS.")
     if not query.strip() or len(query) > 4096:
         return _finish(report, "error", "Enter a diagnostic question of up to 4096 characters.")
-    requested = requested_tools(query)
+    requested = requested_tools(query, previous_topics)
     specs = {spec.name: spec for spec in registry.specs if spec.risk == RiskLevel.READ_ONLY}
     allowed = tuple(name for name in requested if name in specs)
+    report.topics = list(allowed)
     if not allowed:
         return _finish(report, "clarify")
     history: list[tuple[str, str]] = []
@@ -149,6 +153,7 @@ async def run_agent(
                             progress(f"{'Planning' if mode == 'plan' else 'Checking'} {call.name}.")
                         if mode == "plan":
                             report.planned.append(call.name)
+                            report.tool_runs.append((call.name, "proposed"))
                             history.append((call.name, "proposed"))
                             failures = 0
                         else:
@@ -160,10 +165,15 @@ async def run_agent(
                                 report.unavailable[call.name] = (
                                     result.error.code.value if result.error else "invalid_evidence"
                                 )
+                                report.tool_runs.append((call.name, "unavailable"))
                                 history.append((call.name, "unavailable"))
                                 failures += 1
                             else:
                                 report.evidence.append(item)
+                                report.tool_runs.append((call.name, "observed"))
+                                if progress is not None:
+                                    for text in item.observations:
+                                        progress(f"{text} [{item.source}]")
                                 history.append((call.name, "observed"))
                                 failures = 0
                 if failures >= MAX_CONSECUTIVE_FAILURES:

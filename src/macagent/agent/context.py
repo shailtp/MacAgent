@@ -27,12 +27,22 @@ SYSTEM = (
 )
 
 
-def requested_tools(query: str) -> tuple[str, ...]:
+def requested_tools(query: str, previous: tuple[str, ...] = ()) -> tuple[str, ...]:
     if re.search(r"\b(?:diagnose|diagnostics|health check|system overview)\b", query, re.I):
         return tuple(TOOL_TOPICS)
-    return tuple(
+    selected = tuple(
         name for name, terms in TOOL_TOPICS.items() if re.search(rf"\b(?:{terms})\b", query, re.I)
     )
+    if selected:
+        return selected
+    if re.fullmatch(
+        r"(?:please\s+)?(?:again|recheck|check again|same|same again|and now|"
+        r"what changed|what about that)[.!? ]*",
+        query.strip(),
+        re.I,
+    ):
+        return tuple(name for name in TOOL_TOPICS if name in previous)
+    return ()
 
 
 def messages_for(
