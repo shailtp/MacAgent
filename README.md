@@ -1,13 +1,15 @@
 # MacAgent
 
-MacAgent is a local macOS diagnostics CLI. Milestone 1 provides two deterministic commands that work from a terminal with Python 3.12+ and uv available.
+MacAgent is a local macOS assistant for evidence-based diagnostics, scoped file discovery, and explicitly approved automation. It runs in a terminal with Python 3.12+ and uv. Core diagnostics work without an inference server. Optional local and cloud models select read-only diagnostics.
+
+[Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md) · [Security and permissions](docs/security.md) · [Privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
 ## Run from a checkout
 
 Run these commands from the checkout to create the project environment and invoke each command.
 
 ```sh
-uv sync
+uv sync --locked
 uv run macagent doctor
 uv run macagent diagnose
 uv run macagent diagnose --json
@@ -36,7 +38,7 @@ uv run mypy
 uv run pytest
 ```
 
-See [PROGRESS.md](PROGRESS.md) for the Milestone 1 acceptance checklist.
+Run the 36-case offline evaluation with `uv run --locked python -m evals.run`. See [evaluation results](docs/evaluation.md) and [PROGRESS.md](PROGRESS.md) for acceptance records.
 
 ## Ask and plan
 

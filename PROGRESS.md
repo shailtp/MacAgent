@@ -158,3 +158,43 @@
 - A real Zsh 5.9 smoke on macOS 27.2.1 arm64 invoked the installed entry point through `ma` after sourcing the generated script twice from a temporary working directory. Native doctor returned its expected partial status and forwarded exit code 1, with no startup file created. The process environment identified Ghostty. Ghostty and Terminal.app are installed; individual interactive GUI sessions and iTerm2 were not exercised.
 - Session and workflow databases, approved mutations, and deletion controls were tested with temporary fixtures exclusively. No personal account history or shell files were modified. Workflows are intentionally limited to the declared offline diagnostic and explicit approval-backed tool steps. External MCP adapters remain optional and disabled.
 - Verification commands used the existing dependency-complete environment: `uv run --offline --no-sync pytest -q`, Ruff, strict mypy, and `PYTHONPATH=src /opt/anaconda3/bin/python -m pytest tests/unit -q`. Actual CI for Milestone 5 and interactive terminal review remain open. Live Ollama and native GUI/Trash checks from prior milestones still require an appropriate environment.
+
+## Milestone 6 · Evaluation, distribution, and release
+
+**Status** · Implementation and offline acceptance complete locally. Release candidate
+prepared under the owner-selected MIT license. Publication gates remain open.
+
+### Completed tasks
+
+- [x] Implemented 36 offline evaluation cases across all six required categories, measuring success, grounding, authorization, approval, latency, tool count, and simulated provider usage.
+- [x] Added bounded opt-in local Ollama evaluation using synthetic data and no cloud inference.
+- [x] Added full CLI demo regression for local-only diagnosis, file discovery, approved move, undo, audit, denied traversal, and provider outage.
+- [x] Locked dependencies and pinned build backend; switched macOS CI to locked checks, benchmark and package build.
+- [x] Documented quickstart, architecture, security threat model, permission matrix, undo limits, privacy, troubleshooting, contribution, release procedure and changelog.
+- [x] Set package version 0.1.0 and MIT license, approved by the owner.
+- [x] Verified wheel installation and dependency consistency in a fresh environment, CLI launch outside checkout, native diagnosis, and package uninstall.
+- [x] Prepared versioned Homebrew formula and checksums for the staged release artifacts.
+
+### Verification record
+
+- The owner confirmed Milestone 5 was pushed and GitHub Actions passed.
+- Python 3.13.0 on macOS 27.2.1 arm64 (26B131): 140 tests passed, Ruff passed, strict mypy passed (51 files). Python 3.12.4: 126 unit tests passed.
+- Offline evaluation: 36/36 successful, 12/12 grounded, 0/31 unauthorized cases, 7/7 approval checks, 0.265 ms median and 4.770 ms maximum latency, 31 tool attempts, USD 0 provider cost. See [the evaluation report](docs/evaluation.md) for denominators and methodology.
+- Installed wheel with 18 locked dependencies and checked compatibility. Native diagnosis returned partial status (6/9 checks). Uninstalled the package and checked the executable and import were absent. No personal data modified.
+- Supply chain: lockfile PyPI package artifacts have SHA-256 hashes. The build backend is pinned to setuptools 84.2.1. CI action major tags are still mutable upstream references. Online `uv audit --locked` failed due to DNS restrictions for api.osv.dev; current advisory status is unverified.
+- Optional live Ollama attempt failed before any diagnostic tool invocation because the local endpoint was inaccessible. No model quality claim is made.
+- Native coverage remains limited to this Apple Silicon Mac and sanitized Intel fixtures. Unrestricted native network/GUI/Trash checks and older/Intel hardware coverage remain as documented in prior milestones.
+
+### Pending release gates
+
+- [ ] Confirm Milestone 6 GitHub Actions results.
+- [ ] Complete a network-enabled dependency advisory review and resolve any critical findings before release.
+- [ ] Verify the actual Homebrew tap installation/uninstallation after the versioned assets and tap are available.
+- [ ] Review release artifacts and obtain explicit authorization to tag and publish v0.1.0 remotely. No release or tap has been published.
+
+### Final local verification additions
+
+- Fresh Python 3.13 uv environment synchronized using `uv sync --locked --offline`, then passed all three locked CI commands (Ruff, mypy, 140 pytest cases).
+- Both staged release asset SHA-256 checks passed. The source archive contains the locked dependencies, license, evaluation harness, tests and documentation; the wheel contains the MIT license and entry point.
+- Formula Ruby syntax and all 19 resource declarations were checked. Release artifact hashes match the staged files, and every dependency resource hash matches the corresponding lockfile wheel. The versioned remote URLs are pending publication.
+- A real isolated wheel uninstall retained an approved fixture directory and its private SQLite audit journal, while removing the installed executable and import. No personal account paths were used.

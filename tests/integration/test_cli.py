@@ -322,3 +322,69 @@ def test_read_only_workflow_records_only_step_metadata(
     data = json.loads(exported.stdout)
     assert data["runs"][0]["workflow"] == "space" and data["tool_runs"][0]["tool"] == "disk"
     assert "876543" not in exported.stdout
+
+
+def test_release_demo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise the CLI approval and journal path with only disposable files."""
+    import secrets
+
+    from typer import testing
+
+    from evals.run import FixtureRunner
+    from macagent.config import Configuration
+    from macagent.providers.base import Proposal, ProviderError
+    from macagent.providers.fake import FakeProvider
+    from macagent.security.paths import Scope
+    from macagent.tools import discovery
+
+    home = tmp_path.resolve()
+    root = home / "demo"
+    root.mkdir(mode=0o700)
+    source = root / "Screenshot demo.png"
+    source.write_bytes(b"demo fixture")
+    destination = root / "reviewed.png"
+    monkeypatch.setattr(cli, "account_home", lambda: home)
+    monkeypatch.setattr(diagnostics, "host_os", lambda: "Darwin")
+    monkeypatch.setattr(cli, "load_config", Configuration)
+    monkeypatch.setattr(cli, "ToolRegistry", lambda: ToolRegistry(FixtureRunner()))
+    # Emulate a terminal and a deterministic displayed challenge only in the test.
+    monkeypatch.setattr(testing._NamedTextIOWrapper, "isatty", lambda _: True)
+    monkeypatch.setattr(secrets, "token_hex", lambda _: "aabbccdd")
+    original_search = discovery.search
+
+    def search(scope: Scope, query: str) -> dict[str, object]:
+        return original_search(scope, query, runner=FixtureRunner())
+
+    monkeypatch.setattr(discovery, "search", search)
+    fake = FakeProvider(
+        [Proposal(tool="disk", arguments={}), Proposal(tool="finish", arguments={})]
+    )
+    monkeypatch.setattr(cli, "HTTPProvider", lambda *_: fake)
+    runner = CliRunner()
+    diagnosed = runner.invoke(cli.app, ["ask", "disk", "--local-only", "--json"])
+    assert diagnosed.exit_code == 0, diagnosed.output
+    assert "2,048 KiB." in json.loads(diagnosed.stdout)["answer"]
+    found = runner.invoke(cli.app, ["find", "Screenshot", "--root", str(root), "--json"])
+    assert found.exit_code == 0 and json.loads(found.stdout)["matches"] == [str(source)]
+
+    args = ["mutate", "move", source.name, destination.name, "--root", str(root), "--json"]
+    preview = runner.invoke(cli.app, [*args, "--dry-run"])
+    assert preview.exit_code == 0 and source.exists() and not destination.exists()
+    moved = runner.invoke(cli.app, args, input="approve aabbccdd\n")
+    assert moved.exit_code == 0, moved.output
+    run_id = json.loads(moved.stdout)["run_id"]
+    assert destination.read_bytes() == b"demo fixture" and not source.exists()
+    restored = runner.invoke(cli.app, ["undo", run_id, "--json"], input="approve aabbccdd\n")
+    assert restored.exit_code == 0, restored.output
+    assert source.read_bytes() == b"demo fixture" and not destination.exists()
+    history = runner.invoke(cli.app, ["history", "--json"])
+    assert history.exit_code == 0 and len(json.loads(history.stdout)) == 2
+    denied = runner.invoke(
+        cli.app, ["mutate", "mkdir", "../outside", "--root", str(root), "--dry-run", "--json"]
+    )
+    assert denied.exit_code == 1 and not (home / "outside").exists()
+
+    outage = FakeProvider([ProviderError("provider_unavailable", "Fixture outage.")])
+    monkeypatch.setattr(cli, "HTTPProvider", lambda *_: outage)
+    failed = runner.invoke(cli.app, ["ask", "disk", "--local-only", "--json"])
+    assert failed.exit_code == 1 and json.loads(failed.stdout)["issue"] == "Fixture outage."

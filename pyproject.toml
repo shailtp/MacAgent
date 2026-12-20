@@ -1,13 +1,20 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "macagent"
-version = "0.1.0.dev0"
-description = "Local, read-only macOS diagnostics"
+version = "0.1.0"
+description = "Local macOS diagnostics and approval-controlled automation"
 requires-python = ">=3.12"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+
 dependencies = ["httpx>=0.27,<1", "pydantic>=2.10,<3", "rich>=13.9,<16", "typer>=0.16,<1"]
+
+[project.urls]
+Repository = "https://github.com/shailtp/MacAgent"
 
 [project.optional-dependencies]
 trash = ["pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'"]
@@ -23,6 +30,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 target-version = "py312"
@@ -38,4 +46,4 @@ select = ["E", "F", "I", "UP", "B", "S"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "evals"]

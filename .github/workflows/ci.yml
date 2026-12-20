@@ -10,7 +10,9 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: '3.12'
-      - run: uv sync
-      - run: uv run ruff check .
-      - run: uv run mypy
-      - run: uv run pytest
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked mypy
+      - run: uv run --locked pytest
+      - run: uv run --locked python -m evals.run
+      - run: uv build
